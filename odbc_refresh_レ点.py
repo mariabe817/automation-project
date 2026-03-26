@@ -62,10 +62,10 @@ def refresh_sheet_connections(sheet):
 
 
 def apply_formulas(sheet, last_data_row):
-    """P1~Y1の計算式テンプレートをデータ行に貼り付け"""
+    """P2~Y2の計算式テンプレートをデータ行に貼り付け"""
     template_range = sheet.Range(
-        sheet.Cells(1, FORMULA_START_COL),
-        sheet.Cells(1, FORMULA_END_COL)
+        sheet.Cells(2, FORMULA_START_COL),
+        sheet.Cells(2, FORMULA_END_COL)
     )
     template_range.Copy()
     sheet.Cells(DATA_START_ROW, FORMULA_START_COL).PasteSpecial(Paste=XL_PASTE_FORMULAS)
@@ -89,15 +89,28 @@ def convert_to_values(sheet, last_data_row):
 
 
 def extract_na_values(sheet, last_data_row):
-    """U列が#N/AのM列値を重複なしで抽出"""
+    """U列が#N/AのM列値を重複なしで抽出（SpecialCells + 文字列フォールバック）"""
+    XL_CELL_TYPE_FORMULAS = -4123
+    XL_ERRORS = 16
+
+    error_range = sheet.Range(
+        sheet.Cells(DATA_START_ROW, ERROR_COL),
+        sheet.Cells(last_data_row, ERROR_COL)
+    )
+
     seen = set()
     unique_values = []
-    for row in range(DATA_START_ROW, last_data_row + 1):
-        if sheet.Cells(row, ERROR_COL).Value == XL_ERR_NA:
-            val = sheet.Cells(row, EXTRACT_COL).Value
+
+    try:
+        na_cells = error_range.SpecialCells(XL_CELL_TYPE_FORMULAS, XL_ERRORS)
+        for cell in na_cells:
+            val = sheet.Cells(cell.Row, EXTRACT_COL).Value
             if val is not None and val not in seen:
                 seen.add(val)
                 unique_values.append(val)
+    except Exception:
+        pass  # エラーセルが存在しない場合
+
     return unique_values
 
 
@@ -125,7 +138,7 @@ def main():
     print(f"保存先: {save_path}")
 
     print("Excelを起動中...")
-    excel = win32com.client.Dispatch("Excel.Application")
+    excel = win32com.client.DispatchEx("Excel.Application")
     excel.Visible = False
     excel.DisplayAlerts = False
     excel.ScreenUpdating = False
@@ -135,6 +148,15 @@ def main():
         excel.AskToUpdateLinks = False
         workbook = excel.Workbooks.Open(source_file, UpdateLinks=3)
         sheet = workbook.Sheets(SHEET_NAME)
+
+        # サマリシートをサマリ値シートに値貼り付け
+        print("「サマリ」→「サマリ値」シートへ値貼り付け中...")
+        sheet_summary = workbook.Sheets("サマリ")
+        sheet_summary.Cells.Copy()
+        sheet_summary_val = workbook.Sheets("サマリ値")
+        sheet_summary_val.Cells.PasteSpecial(Paste=XL_PASTE_VALUES)
+        excel.CutCopyMode = False
+        print("値貼り付け完了")
 
         print(f"[{SHEET_NAME}] ODBC接続を更新中...")
         refresh_sheet_connections(sheet)
@@ -149,11 +171,11 @@ def main():
         print("再計算中...")
         excel.Calculate()
 
-        print("値に変換中...")
-        convert_to_values(sheet, last_data_row)
-
         print("#N/Aエラーを抽出中...")
         na_values = extract_na_values(sheet, last_data_row)
+
+        print("値に変換中...")
+        convert_to_values(sheet, last_data_row)
         print(f"  {len(na_values)}件のエラーを検出")
 
         print("AA列に追加中...")

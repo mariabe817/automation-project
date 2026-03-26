@@ -113,19 +113,32 @@ def convert_to_values(sheet, config, last_data_row):
 
 
 def extract_na_values(sheet, config, last_data_row):
-    """エラー列が#N/Aの行から抽出列の値を重複なしで取得"""
+    """エラー列が#N/Aの行から抽出列の値を重複なしで取得（SpecialCellsで高速検索）"""
     data_start_row = config["data_start_row"]
     error_col = config["error_col"]
     extract_col = config["extract_col"]
 
+    XL_CELL_TYPE_FORMULAS = -4123
+    XL_ERRORS = 16
+
+    error_range = sheet.Range(
+        sheet.Cells(data_start_row, error_col),
+        sheet.Cells(last_data_row, error_col)
+    )
+
     seen = set()
     unique_values = []
-    for row in range(data_start_row, last_data_row + 1):
-        if sheet.Cells(row, error_col).Value == XL_ERR_NA:
-            val = sheet.Cells(row, extract_col).Value
+
+    try:
+        na_cells = error_range.SpecialCells(XL_CELL_TYPE_FORMULAS, XL_ERRORS)
+        for cell in na_cells:
+            val = sheet.Cells(cell.Row, extract_col).Value
             if val is not None and val not in seen:
                 seen.add(val)
                 unique_values.append(val)
+    except Exception:
+        pass  # エラーセルが存在しない場合
+
     return unique_values
 
 
@@ -169,7 +182,7 @@ def main():
     print(f"保存先: {save_path}")
 
     print("Excelを起動中...")
-    excel = win32com.client.Dispatch("Excel.Application")
+    excel = win32com.client.DispatchEx("Excel.Application")
     excel.Visible = False
     excel.DisplayAlerts = False
     excel.ScreenUpdating = False
@@ -178,6 +191,15 @@ def main():
         print("ファイルを開いています...")
         excel.AskToUpdateLinks = False
         workbook = excel.Workbooks.Open(source_file, UpdateLinks=3)
+
+        # コラボシートを前回シートに値貼り付け
+        print("「コラボ」→「前回」シートへ値貼り付け中...")
+        sheet_collab = workbook.Sheets("コラボ")
+        sheet_collab.Cells.Copy()
+        sheet_zenkai = workbook.Sheets("前回")
+        sheet_zenkai.Cells.PasteSpecial(Paste=XL_PASTE_VALUES)
+        excel.CutCopyMode = False
+        print("値貼り付け完了")
 
         # 全シートのODBC更新
         for config in SHEET_CONFIGS:
@@ -202,13 +224,13 @@ def main():
             apply_formulas(sheet, config, last_data_row)
 
             print(f"  再計算中...")
-            excel.Calculate()
-
-            print(f"  値に変換中...")
-            convert_to_values(sheet, config, last_data_row)
+            excel.CalculateFull()
 
             print(f"  #N/Aエラーを抽出中...")
             na_values = extract_na_values(sheet, config, last_data_row)
+
+            print(f"  値に変換中...")
+            convert_to_values(sheet, config, last_data_row)
             print(f"  {len(na_values)}件のエラーを検出")
 
             print(f"  単価マスタに追加中...")

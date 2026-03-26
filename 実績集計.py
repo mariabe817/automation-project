@@ -81,10 +81,25 @@ for csv_path in csv_files:
         # 行: start_row 〜 used_last_row
         # 列: start_col 〜 start_col + num_cols - 1（= CSVの列数ぶんだけ）
         clear_last_col = start_col + num_cols - 1
+        formula_col = start_col + num_cols  # CSVの最終列の右隣り
+
+        # 更新前の最下行から計算式テンプレートを取得
+        template_formula = ws.range((used_last_row, formula_col)).formula
+
         ws.range((start_row, start_col), (used_last_row, clear_last_col)).value = None
 
         # CSVデータを貼り付け（A12から、CSVの行×列ぶん）
         ws.range((start_row, start_col)).value = df.values.tolist()
+
+        # 計算式を新しい最終行まで伸ばす
+        if template_formula:
+            new_last_row = start_row + num_rows - 1
+            ws.range((start_row, formula_col)).formula = template_formula
+            if new_last_row > start_row:
+                ws.range((start_row, formula_col), (new_last_row, formula_col)).api.FillDown()
+            print(f"  計算式を{new_last_row}行まで伸ばしました（{formula_col}列）")
+        else:
+            print(f"  計算式テンプレートが見つかりませんでした（{formula_col}列 {used_last_row}行）")
 
         print(f"→ {sheet_name} 貼り付け完了（{num_rows} 行, {num_cols} 列）")
     else:
