@@ -158,6 +158,19 @@ def main():
         excel.CutCopyMode = False
         print("値貼り付け完了")
 
+        # パラメーターシートのB2（yyyymm形式）を翌月に更新
+        print("パラメーターシートの更新月を翌月に更新中...")
+        sheet_param = workbook.Sheets("パラメーター")
+        current_ym = int(sheet_param.Range("B2").Value)
+        year = current_ym // 100
+        month = current_ym % 100
+        if month == 12:
+            next_ym = (year + 1) * 100 + 1
+        else:
+            next_ym = current_ym + 1
+        sheet_param.Range("B2").Value = next_ym
+        print(f"  {current_ym} → {next_ym}")
+
         print(f"[{SHEET_NAME}] ODBC接続を更新中...")
         refresh_sheet_connections(sheet)
         print(f"[{SHEET_NAME}] 更新完了")
