@@ -83,8 +83,13 @@ for csv_path in csv_files:
         clear_last_col = start_col + num_cols - 1
         formula_col = start_col + num_cols  # CSVの最終列の右隣り
 
-        # 更新前の最下行から計算式テンプレートを取得
-        template_formula = ws.range((used_last_row, formula_col)).formula
+        # 計算式列の最終行を列専用で取得してテンプレートを取得
+        sheet_last_row = ws.cells.last_cell.row
+        formula_last_row = ws.range((sheet_last_row, formula_col)).end('up').row
+        if formula_last_row >= start_row:
+            template_formula = ws.range((formula_last_row, formula_col)).formula
+        else:
+            template_formula = ""
 
         ws.range((start_row, start_col), (used_last_row, clear_last_col)).value = None
 
