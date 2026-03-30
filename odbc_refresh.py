@@ -77,7 +77,7 @@ def refresh_sheet_connections(workbook, sheet_name):
         print(f"  警告: {sheet_name} に更新対象の接続が見つかりませんでした")
 
 
-def apply_formulas(sheet, config, last_data_row):
+def apply_formulas(sheet, config, last_data_row, excel):
     """1行目の計算式テンプレートをデータ行に貼り付け"""
     start_col = config["formula_start_col"]
     end_col = config["formula_end_col"]
@@ -87,15 +87,13 @@ def apply_formulas(sheet, config, last_data_row):
         sheet.Cells(1, start_col),
         sheet.Cells(1, end_col)
     )
+    dest_range = sheet.Range(
+        sheet.Cells(data_start_row, start_col),
+        sheet.Cells(last_data_row, end_col)
+    )
     template_range.Copy()
-    sheet.Cells(data_start_row, start_col).PasteSpecial(Paste=XL_PASTE_FORMULAS)
-
-    if last_data_row > data_start_row:
-        fill_range = sheet.Range(
-            sheet.Cells(data_start_row, start_col),
-            sheet.Cells(last_data_row, end_col)
-        )
-        fill_range.FillDown()
+    dest_range.PasteSpecial(Paste=XL_PASTE_FORMULAS)
+    excel.CutCopyMode = False
 
 
 def convert_to_values(sheet, config, last_data_row):
@@ -201,6 +199,44 @@ def main():
         excel.CutCopyMode = False
         print("値貼り付け完了")
 
+        # コラボシートのB2（yyyymm形式）を翌月に更新し、列の数式を入れ替え
+        print("コラボシートの更新月処理中...")
+        current_ym = int(sheet_collab.Range("B2").Value)
+
+        # 4行目でB2と一致する列を検索
+        match_col = None
+        for col in range(1, 200):
+            val = sheet_collab.Cells(4, col).Value
+            if val is None:
+                continue
+            try:
+                if int(val) == current_ym:
+                    match_col = col
+                    break
+            except (ValueError, TypeError):
+                pass
+
+        if match_col is not None:
+            print(f"  4行目で{current_ym}を{match_col}列目に発見")
+            # 更新月列 → 右隣（翌月列）に数式ごとコピー（今の数式を翌月に退避）
+            sheet_collab.Columns(match_col).Copy()
+            sheet_collab.Columns(match_col + 1).PasteSpecial(Paste=XL_PASTE_FORMULAS)
+            excel.CutCopyMode = False
+            # 前月列（左隣）→ 更新月列に数式ごとコピー（前月の数式を当月に適用）
+            sheet_collab.Columns(match_col - 1).Copy()
+            sheet_collab.Columns(match_col).PasteSpecial(Paste=XL_PASTE_FORMULAS)
+            excel.CutCopyMode = False
+            print(f"  列の数式入れ替え完了")
+        else:
+            print(f"  警告: 4行目に{current_ym}が見つかりませんでした")
+
+        # B2を翌月に更新
+        year = current_ym // 100
+        month = current_ym % 100
+        next_ym = (year + 1) * 100 + 1 if month == 12 else current_ym + 1
+        sheet_collab.Range("B2").Value = next_ym
+        print(f"  B2: {current_ym} → {next_ym}")
+
         # 全シートのODBC更新
         for config in SHEET_CONFIGS:
             sheet_name = config["sheet_name"]
@@ -221,7 +257,7 @@ def main():
             print(f"  データ最終行: {last_data_row}行")
 
             print(f"  計算式を貼り付け中...")
-            apply_formulas(sheet, config, last_data_row)
+            apply_formulas(sheet, config, last_data_row, excel)
 
             print(f"  再計算中...")
             excel.CalculateFull()
