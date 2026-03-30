@@ -107,6 +107,62 @@ for csv_path in csv_files:
     else:
         print(f"{sheet_name}: 貼り付け対象となる列がありません（スキップ）。")
 
+# ── BiZiMoでんき：別Excelからデータ取得 ──────────────────────────
+biz_src_dir = r"\\F-hikari02\法人事業本部\法人パートナー本部\NW営業部\フォーマット\BiZiMoでんきハイホーエネルギーロードマップロードマップ進捗"
+biz_src_files = glob.glob(os.path.join(biz_src_dir, "【RM】BiZiMoでんき1*.xlsm"))
+if not biz_src_files:
+    print("BiZiMoでんき元ファイルが見つかりませんでした。スキップします。")
+else:
+    biz_src_file = max(biz_src_files, key=os.path.getctime)
+    print(f"BiZiMoでんき元ファイル→ {biz_src_file}")
+
+    df_biz = pd.read_excel(biz_src_file, sheet_name='Sheet2', header=6, usecols='R:AZ', engine='openpyxl')
+
+    # 契約確認コールＯＫ日でフィルタ
+    date_col = "契約確認コールＯＫ日"
+    df_biz[date_col] = pd.to_datetime(df_biz[date_col], errors='coerce')
+    cutoff = pd.to_datetime("2025-04-01")
+    before_rows = len(df_biz)
+    df_biz = df_biz[df_biz[date_col] >= cutoff].copy()
+    print(f"  フィルタ後: {before_rows} 行 → {len(df_biz)} 行")
+
+    biz_sheet_name = "BiZiMoでんき"
+    if biz_sheet_name not in [s.name for s in wb.sheets]:
+        print(f"シート {biz_sheet_name} が見つかりません。スキップします。")
+    elif df_biz.empty:
+        print(f"{biz_sheet_name}: 条件に合うデータがないため貼り付けをスキップします。")
+    else:
+        ws = wb.sheets[biz_sheet_name]
+        start_row = 14   # データ開始行
+        start_col = 21   # U列
+        num_rows, num_cols = df_biz.shape
+
+        used_last_row = ws.used_range.last_cell.row
+        if used_last_row < start_row:
+            used_last_row = start_row
+
+        # 計算式列の範囲を特定（start_col の左側を連続してチェック）
+        formula_col_right = start_col - 1  # T列
+        formula_col_left = formula_col_right
+        while formula_col_left > 0 and ws.range((start_row, formula_col_left)).formula:
+            formula_col_left -= 1
+        formula_col_left += 1  # 最初に計算式があった列
+
+        # 元データクリア
+        clear_last_col = start_col + num_cols - 1
+        ws.range((start_row, start_col), (used_last_row, clear_last_col)).value = None
+
+        # データ貼り付け
+        ws.range((start_row, start_col)).value = df_biz.values.tolist()
+
+        # 計算式を新しい最終行まで伸ばす（左側）
+        new_last_row = start_row + num_rows - 1
+        if formula_col_left <= formula_col_right and new_last_row > start_row:
+            ws.range((start_row, formula_col_left), (new_last_row, formula_col_right)).api.FillDown()
+            print(f"  計算式を{new_last_row}行まで伸ばしました（{formula_col_left}列〜{formula_col_right}列）")
+
+        print(f"→ {biz_sheet_name} 貼り付け完了（{num_rows} 行, {num_cols} 列）")
+
 # 保存時の処理
 today = datetime.now().strftime('%Y%m%d')
 base_name = f"実績集計{today}.xlsx"
