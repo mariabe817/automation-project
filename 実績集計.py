@@ -83,13 +83,11 @@ for csv_path in csv_files:
         clear_last_col = start_col + num_cols - 1
         formula_col = start_col + num_cols  # CSVの最終列の右隣り
 
-        # 計算式列の最終行を列専用で取得してテンプレートを取得
-        sheet_last_row = ws.cells.last_cell.row
-        formula_last_row = ws.range((sheet_last_row, formula_col)).end('up').row
-        if formula_last_row >= start_row:
-            template_formula = ws.range((formula_last_row, formula_col)).formula
-        else:
-            template_formula = ""
+        # 計算式が入っている列の範囲を特定（formula_col から右に連続している列まで）
+        formula_col_end = formula_col
+        while ws.range((start_row, formula_col_end)).formula:
+            formula_col_end += 1
+        formula_col_end -= 1  # 最後に計算式があった列
 
         ws.range((start_row, start_col), (used_last_row, clear_last_col)).value = None
 
@@ -97,12 +95,11 @@ for csv_path in csv_files:
         ws.range((start_row, start_col)).value = df.values.tolist()
 
         # 計算式を新しい最終行まで伸ばす
-        if template_formula:
+        if formula_col_end >= formula_col:
             new_last_row = start_row + num_rows - 1
-            ws.range((start_row, formula_col)).formula = template_formula
             if new_last_row > start_row:
-                ws.range((start_row, formula_col), (new_last_row, formula_col)).api.FillDown()
-            print(f"  計算式を{new_last_row}行まで伸ばしました（{formula_col}列）")
+                ws.range((start_row, formula_col), (new_last_row, formula_col_end)).api.FillDown()
+            print(f"  計算式を{new_last_row}行まで伸ばしました（{formula_col}列〜{formula_col_end}列）")
         else:
             print(f"  計算式テンプレートが見つかりませんでした（{formula_col}列 {used_last_row}行）")
 
