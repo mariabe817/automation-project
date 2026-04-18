@@ -232,11 +232,15 @@ def main():
                 formula = sheet_collab.Cells(row, target_col).FormulaR1C1
                 if formula and str(formula).startswith("="):
                     sheet_collab.Cells(row, target_col + 1).FormulaR1C1 = formula
-            # 置き換え: 左隣列の式を更新後月列にコピー
+            # 置き換え: 左隣列の式と書式（塗りつぶし）を更新後月列にコピー
             for row in range(1, last_row + 1):
-                formula = sheet_collab.Cells(row, left_col).FormulaR1C1
+                src = sheet_collab.Cells(row, left_col)
+                dst = sheet_collab.Cells(row, target_col)
+                formula = src.FormulaR1C1
                 if formula and str(formula).startswith("="):
-                    sheet_collab.Cells(row, target_col).FormulaR1C1 = formula
+                    dst.FormulaR1C1 = formula
+                dst.Interior.Pattern = src.Interior.Pattern
+                dst.Interior.Color = src.Interior.Color
             print(f"  列の数式入れ替え完了")
         else:
             print(f"  警告: 4行目に{next_ym}が見つかりませんでした")

@@ -61,21 +61,26 @@ def refresh_sheet_connections(sheet):
         print(f"  警告: {SHEET_NAME} に更新対象の接続が見つかりませんでした")
 
 
-def apply_formulas(sheet, last_data_row):
+def apply_formulas(sheet, last_data_row, excel):
     """T1~AD1の計算式テンプレートをデータ行に貼り付け"""
+    # フィルターが適用中だとPasteSpecialが表示行にしか貼り付けないため事前に解除
+    try:
+        if sheet.AutoFilterMode:
+            sheet.AutoFilterMode = False
+    except Exception:
+        pass
+
     template_range = sheet.Range(
         sheet.Cells(1, FORMULA_START_COL),
         sheet.Cells(1, FORMULA_END_COL)
     )
+    dest_range = sheet.Range(
+        sheet.Cells(DATA_START_ROW, FORMULA_START_COL),
+        sheet.Cells(last_data_row, FORMULA_END_COL)
+    )
     template_range.Copy()
-    sheet.Cells(DATA_START_ROW, FORMULA_START_COL).PasteSpecial(Paste=XL_PASTE_FORMULAS)
-
-    if last_data_row > DATA_START_ROW:
-        fill_range = sheet.Range(
-            sheet.Cells(DATA_START_ROW, FORMULA_START_COL),
-            sheet.Cells(last_data_row, FORMULA_END_COL)
-        )
-        fill_range.FillDown()
+    dest_range.PasteSpecial(Paste=XL_PASTE_FORMULAS)
+    excel.CutCopyMode = False
 
 
 def convert_to_values(sheet, last_data_row):
@@ -166,10 +171,10 @@ def main():
         print(f"データ最終行: {last_data_row}行")
 
         print("計算式を貼り付け中...")
-        apply_formulas(sheet, last_data_row)
+        apply_formulas(sheet, last_data_row, excel)
 
         print("再計算中...")
-        excel.Calculate()
+        excel.CalculateFull()
 
         print("#N/Aエラーを抽出中...")
         na_values = extract_na_values(sheet, last_data_row)
@@ -182,7 +187,7 @@ def main():
         append_to_output_col(sheet, na_values)
 
         print("ファイルを保存中...")
-        workbook.SaveAs(save_path)
+        workbook.SaveAs(save_path, FileFormat=50)  # 50 = xlExcelBinary (.xlsb)
         print(f"保存完了: {save_path}")
         print("全ての処理が完了しました。")
 
