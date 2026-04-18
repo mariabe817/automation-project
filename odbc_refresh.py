@@ -83,17 +83,16 @@ def apply_formulas(sheet, config, last_data_row, excel):
     end_col = config["formula_end_col"]
     data_start_row = config["data_start_row"]
 
-    template_range = sheet.Range(
-        sheet.Cells(1, start_col),
-        sheet.Cells(1, end_col)
-    )
-    dest_range = sheet.Range(
-        sheet.Cells(data_start_row, start_col),
-        sheet.Cells(last_data_row, end_col)
-    )
-    template_range.Copy()
-    dest_range.PasteSpecial(Paste=XL_PASTE_FORMULAS)
-    excel.CutCopyMode = False
+    sheet.AutoFilterMode = False  # フィルター有効時に中間行がスキップされる問題を防ぐ
+
+    for col in range(start_col, end_col + 1):
+        formula = sheet.Cells(1, col).FormulaR1C1
+        if formula and str(formula).startswith("="):
+            dest_range = sheet.Range(
+                sheet.Cells(data_start_row, col),
+                sheet.Cells(last_data_row, col)
+            )
+            dest_range.FormulaR1C1 = formula
 
 
 def convert_to_values(sheet, config, last_data_row):
@@ -193,6 +192,7 @@ def main():
         # コラボシートを前回シートに値貼り付け
         print("「コラボ」→「前回」シートへ値貼り付け中...")
         sheet_collab = workbook.Sheets("コラボ")
+        sheet_collab.AutoFilterMode = False  # フィルター有効時に列コピーが正しく動かない問題を防ぐ
         sheet_collab.Cells.Copy()
         sheet_zenkai = workbook.Sheets("前回")
         sheet_zenkai.Cells.PasteSpecial(Paste=XL_PASTE_VALUES)
@@ -203,39 +203,43 @@ def main():
         print("コラボシートの更新月処理中...")
         current_ym = int(sheet_collab.Range("B2").Value)
 
-        # 4行目でB2と一致する列を検索
-        match_col = None
-        for col in range(1, 200):
-            val = sheet_collab.Cells(4, col).Value
-            if val is None:
-                continue
-            try:
-                if int(val) == current_ym:
-                    match_col = col
-                    break
-            except (ValueError, TypeError):
-                pass
-
-        if match_col is not None:
-            print(f"  4行目で{current_ym}を{match_col}列目に発見")
-            # 更新月列 → 右隣（翌月列）に数式ごとコピー（今の数式を翌月に退避）
-            sheet_collab.Columns(match_col).Copy()
-            sheet_collab.Columns(match_col + 1).PasteSpecial(Paste=XL_PASTE_FORMULAS)
-            excel.CutCopyMode = False
-            # 前月列（左隣）→ 更新月列に数式ごとコピー（前月の数式を当月に適用）
-            sheet_collab.Columns(match_col - 1).Copy()
-            sheet_collab.Columns(match_col).PasteSpecial(Paste=XL_PASTE_FORMULAS)
-            excel.CutCopyMode = False
-            print(f"  列の数式入れ替え完了")
-        else:
-            print(f"  警告: 4行目に{current_ym}が見つかりませんでした")
-
         # B2を翌月に更新
         year = current_ym // 100
         month = current_ym % 100
         next_ym = (year + 1) * 100 + 1 if month == 12 else current_ym + 1
         sheet_collab.Range("B2").Value = next_ym
         print(f"  B2: {current_ym} → {next_ym}")
+
+        # 4行目で更新後月（next_ym）の列を検索
+        target_col = None
+        for col in range(1, 200):
+            val = sheet_collab.Cells(4, col).Value
+            if val is None:
+                continue
+            try:
+                if int(val) == next_ym:
+                    target_col = col
+                    break
+            except (ValueError, TypeError):
+                pass
+
+        if target_col is not None:
+            left_col = target_col - 1
+            print(f"  4行目で{next_ym}を{target_col}列目に発見（左隣は{left_col}列目）")
+            last_row = get_last_row(sheet_collab, target_col)
+            # 退避: 更新後月列（next_ym）の式を翌々月列に退避
+            for row in range(1, last_row + 1):
+                formula = sheet_collab.Cells(row, target_col).FormulaR1C1
+                if formula and str(formula).startswith("="):
+                    sheet_collab.Cells(row, target_col + 1).FormulaR1C1 = formula
+            # 置き換え: 左隣列の式を更新後月列にコピー
+            for row in range(1, last_row + 1):
+                formula = sheet_collab.Cells(row, left_col).FormulaR1C1
+                if formula and str(formula).startswith("="):
+                    sheet_collab.Cells(row, target_col).FormulaR1C1 = formula
+            print(f"  列の数式入れ替え完了")
+        else:
+            print(f"  警告: 4行目に{next_ym}が見つかりませんでした")
 
         # 全シートのODBC更新
         for config in SHEET_CONFIGS:
@@ -253,7 +257,7 @@ def main():
             print(f"[{sheet_name}] 処理開始...")
 
             sheet = workbook.Sheets(sheet_name)
-            last_data_row = get_last_row(sheet, 1)
+            last_data_row = get_last_row(sheet, config["formula_start_col"] - 1)
             print(f"  データ最終行: {last_data_row}行")
 
             print(f"  計算式を貼り付け中...")
@@ -264,16 +268,16 @@ def main():
 
             print(f"  #N/Aエラーを抽出中...")
             na_values = extract_na_values(sheet, config, last_data_row)
-
-            print(f"  値に変換中...")
-            convert_to_values(sheet, config, last_data_row)
             print(f"  {len(na_values)}件のエラーを検出")
 
             print(f"  単価マスタに追加中...")
             append_to_master(workbook, na_values)
 
+            print(f"  値に変換中...")
+            convert_to_values(sheet, config, last_data_row)
+
         print("ファイルを保存中...")
-        workbook.SaveAs(save_path)
+        workbook.SaveAs(save_path, FileFormat=50)  # 50 = xlExcelBinary (.xlsb)
         print(f"保存完了: {save_path}")
         print("全ての処理が完了しました。")
 
