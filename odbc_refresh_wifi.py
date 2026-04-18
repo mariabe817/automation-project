@@ -63,24 +63,16 @@ def refresh_sheet_connections(sheet):
 
 def apply_formulas(sheet, last_data_row, excel):
     """T1~AD1の計算式テンプレートをデータ行に貼り付け"""
-    # フィルターが適用中だとPasteSpecialが表示行にしか貼り付けないため事前に解除
-    try:
-        if sheet.AutoFilterMode:
-            sheet.AutoFilterMode = False
-    except Exception:
-        pass
+    sheet.AutoFilterMode = False
 
-    template_range = sheet.Range(
-        sheet.Cells(1, FORMULA_START_COL),
-        sheet.Cells(1, FORMULA_END_COL)
-    )
-    dest_range = sheet.Range(
-        sheet.Cells(DATA_START_ROW, FORMULA_START_COL),
-        sheet.Cells(last_data_row, FORMULA_END_COL)
-    )
-    template_range.Copy()
-    dest_range.PasteSpecial(Paste=XL_PASTE_FORMULAS)
-    excel.CutCopyMode = False
+    for col in range(FORMULA_START_COL, FORMULA_END_COL + 1):
+        formula = sheet.Cells(1, col).FormulaR1C1
+        if formula and str(formula).startswith("="):
+            dest_range = sheet.Range(
+                sheet.Cells(DATA_START_ROW, col),
+                sheet.Cells(last_data_row, col)
+            )
+            dest_range.FormulaR1C1 = formula
 
 
 def convert_to_values(sheet, last_data_row):
@@ -94,7 +86,7 @@ def convert_to_values(sheet, last_data_row):
 
 
 def extract_na_values(sheet, last_data_row):
-    """Z列が#N/AのQ列値を重複なしで抽出（SpecialCells + 文字列フォールバック）"""
+    """Z列が#N/AのQ列値を重複なしで抽出（SpecialCells + セル直接チェックのフォールバック）"""
     XL_CELL_TYPE_FORMULAS = -4123
     XL_ERRORS = 16
 
@@ -105,6 +97,7 @@ def extract_na_values(sheet, last_data_row):
 
     seen = set()
     unique_values = []
+    specialcells_ok = False
 
     try:
         na_cells = error_range.SpecialCells(XL_CELL_TYPE_FORMULAS, XL_ERRORS)
@@ -113,8 +106,18 @@ def extract_na_values(sheet, last_data_row):
             if val is not None and val not in seen:
                 seen.add(val)
                 unique_values.append(val)
+        specialcells_ok = True
     except Exception:
-        pass  # エラーセルが存在しない場合
+        pass
+
+    if not specialcells_ok:
+        for row in range(DATA_START_ROW, last_data_row + 1):
+            cell_val = sheet.Cells(row, ERROR_COL).Value
+            if isinstance(cell_val, int) and cell_val < 0:
+                val = sheet.Cells(row, EXTRACT_COL).Value
+                if val is not None and val not in seen:
+                    seen.add(val)
+                    unique_values.append(val)
 
     return unique_values
 
@@ -166,6 +169,16 @@ def main():
         print(f"[{SHEET_NAME}] ODBC接続を更新中...")
         refresh_sheet_connections(sheet)
         print(f"[{SHEET_NAME}] 更新完了")
+
+        # パラメーターシートのB2（yyyymm形式）を翌月に更新
+        print("パラメーターシートの更新月処理中...")
+        sheet_param = workbook.Sheets("パラメーター")
+        current_ym = int(sheet_param.Range("B2").Value)
+        year = current_ym // 100
+        month = current_ym % 100
+        next_ym = (year + 1) * 100 + 1 if month == 12 else current_ym + 1
+        sheet_param.Range("B2").Value = next_ym
+        print(f"  B2: {current_ym} → {next_ym}")
 
         last_data_row = get_last_row(sheet, 1)
         print(f"データ最終行: {last_data_row}行")
